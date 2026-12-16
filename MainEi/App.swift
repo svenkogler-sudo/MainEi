@@ -24,6 +24,7 @@ final class MainViewController: UIViewController, WKUIDelegate, WKScriptMessageH
         controller.addScriptMessageHandler(self, contentWorld: .page, name: "maineiSave")
         controller.add(self, name: "maineiExport")
         controller.add(self, name: "maineiPrint")
+        controller.add(self, name: "maineiTheme")
         var saved = ""
         var readError = false
         if FileManager.default.fileExists(atPath: storeURL.path) {
@@ -68,6 +69,13 @@ final class MainViewController: UIViewController, WKUIDelegate, WKScriptMessageH
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame else { return }
+        if message.name == "maineiTheme", let fields = message.body as? [String: String], let theme = fields["resolved"] {
+            overrideUserInterfaceStyle = fields["mode"] == "system" ? .unspecified : (theme == "dark" ? .dark : .light)
+            let color = theme == "dark" ? UIColor(red: 0.067, green: 0.102, blue: 0.086, alpha: 1) : UIColor(red: 0.957, green: 0.957, blue: 0.929, alpha: 1)
+            view.backgroundColor = color
+            webView.backgroundColor = color
+            return
+        }
         if message.name == "maineiPrint" {
             let printController = UIPrintInteractionController.shared
             let info = UIPrintInfo(dictionary: nil)
@@ -79,12 +87,17 @@ final class MainViewController: UIViewController, WKUIDelegate, WKScriptMessageH
             return
         }
         guard message.name == "maineiExport", let fields = message.body as? [String: Any], let name = fields["name"] as? String, let content = fields["content"] as? String,
-              name == (name as NSString).lastPathComponent, name.hasPrefix("MainEi_"), name.hasSuffix(".json") || name.hasSuffix(".csv") else { return }
+              name == (name as NSString).lastPathComponent, name.hasPrefix("MainEi_"), (name.hasSuffix(".json") || name.hasSuffix(".csv") || name.hasSuffix(".pdf")) else { return }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let file = folder.appendingPathComponent(name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try content.write(to: file, atomically: true, encoding: .utf8)
+            if name.hasSuffix(".pdf") {
+                guard let data = Data(base64Encoded: content) else { showError("Ungültige PDF-Daten."); return }
+                try data.write(to: file, options: .atomic)
+            } else {
+                try content.write(to: file, atomically: true, encoding: .utf8)
+            }
             let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
             sheet.popoverPresentationController?.sourceView = view
             sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)

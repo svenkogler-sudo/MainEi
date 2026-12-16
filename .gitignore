@@ -3,3 +3,9 @@ build/
 Payload/
 *.ipa
 *.xcodeproj/
+
+# Local exports and backups
+MainEi_Sicherung_*.json
+MainEi_Kassenbuch_*.csv
+MainEi_R-*.pdf
+MainEi_L-*.pdf

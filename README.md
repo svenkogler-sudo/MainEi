@@ -1,48 +1,37 @@
-# Kogler's MainEi – iPhone-App
+# Kogler's MainEi – iPhone-App 2.0
 
-Lokale Hofverwaltung, Version 1.0. Mindestversion: iOS 15. Die iOS-Hülle besteht aus Swift/UIKit und WKWebView, die Oberfläche aus HTML/CSS/JavaScript. Die Hofdaten werden als JSON im App-Speicher gespeichert. Exporte laufen über das iOS-Teilen-Menü. Keine Anmeldung, kein Server, keine Cloud-Synchronisation. Keine zertifizierte Kassenbuchführung.
+## Aktualisieren (Windows / VS Code / GitHub)
 
-## GitHub und Windows
+1. In Version 1 vorhandene Daten über „Daten“ als JSON exportieren. Das ist besonders wichtig auf dem iPhone vor der Installation eines Updates. Browserdaten und iPhone-Daten sind unabhängig.
+2. Das ZIP enthält die Projektdateien direkt, ohne zusätzlichen Projekt-Unterordner. Entpacke es zunächst an einen separaten Ort. Kopiere alle enthaltenen Dateien und Ordner in den **bereits vorhandenen** Projektordner `MainEi-iOS`, in dem `project.yml` liegt. Dateien ersetzen. Den vorhandenen `.git`-Ordner nicht löschen; im ZIP befindet sich kein `.git`. Versteckte Dateien/Ordner (.github, .gitignore) mitkopieren.
+3. VS Code: Terminal im Projektordner öffnen. Vorschau: `start .\MainEi\Web\index.html`.
+4. Änderungen hochladen:
+   ```powershell
+   git status
+   git add .
+   git commit -m "MainEi 2.0 - Hofverwaltung erweitert"
+   git push
+   ```
+5. GitHub → Actions → MainEi iPhone IPA → Run workflow → main. Der Workflow ist unverändert. Ein früherer, bereits laufender Build verwendet weiterhin Version 1.0; starte nach dem Push einen neuen Build. Nach Erfolg das Artifact `MainEi-IPA` herunterladen, ZIP entpacken und `MainEi.ipa` mit Sideloadly installieren.
+6. Beim Aktualisieren dieselbe Apple-ID, dasselbe Bundle-ID-Schema und dieselbe Sideloadly-Konfiguration wie zuvor verwenden. Die App nicht vorher löschen. Der eigentliche Bundle-Identifier bleibt `de.kogler.mainei`. Sideloadly kann ihn beim Signieren verändern; abweichende IDs bzw. Neuinstallation können einen neuen Datenspeicher erzeugen. Falls erforderlich, Sicherung importieren.
 
-1. ZIP entpacken und den Ordner `MainEi-iOS` in Visual Studio Code öffnen.
-2. Auf GitHub ein neues, leeres (vorzugsweise privates) Repository anlegen, z. B. `MainEi`. Keine README oder .gitignore automatisch erstellen lassen.
-3. Im Terminal im entpackten Ordner (Git muss installiert sein):
+## Bedienung
 
-```bash
-git init
-git add .
-git commit -m "MainEi iPhone-App 1.0"
-git branch -M main
-git remote add origin https://github.com/DEIN-BENUTZERNAME/MainEi.git
-git push -u origin main
-```
+- Untere Navigation: Übersicht, Ställe, Tiere, Kasse, Kunden. Das Menü oben rechts bietet alle weiteren Bereiche.
+- Eierproduktion: Stall, Datum, Anzahl Eier und Anzahl Legehennen. Beim Auswählen eines Stalls wird die aktuelle Hennenzahl vorgeschlagen, ist aber für historische Einträge korrigierbar. Ein Eintrag je Stall/Tag. Legeleistung = Eier / erfasste Hennentage × 100; nicht erfasste Ställe/Tage fließen nicht ein.
+- Tierbewegungen: Zugang, Verlust, Abgang ändern die Tiergruppe unmittelbar; ein Verlust darf nicht größer als der Bestand sein. Bewegungen bleiben erhalten. Korrekturen als Gegenbuchung dokumentieren; direkte Änderung der Gruppe ist weiterhin möglich.
+- Gesundheit: Impfungen, Medikamente, Untersuchungen, Anwendung, Wartezeit, Notizen. Keine automatische medizinische Bewertung.
+- Futter: Zugang (auch Anfangsbestand), Verbrauch, Sorte, Menge in kg, optional Stall. Aktueller Gesamtbestand je Futtersorte. Keine automatische Kassenbuchung.
+- Bestellungen & Verkauf: Eieranzahl, Einzelpreis, Kunde (bei Barverkauf optional), Lieferstatus. Offene Zahlungen werden summiert. „Zahlung buchen“ erfasst den vollständigen Betrag einmalig im Kassenbuch mit heutigem Datum. Teilzahlungen, Rückerstattungen und Storno bezahlter Verkäufe sind nicht automatisiert. Bei direkten Verkäufen zuerst Bestellung anlegen, dann Zahlung buchen. Keine automatische Lagerbestandsberechnung für Eier.
+- Abos: wöchentlich, alle zwei Wochen, monatlich; fällige Abos auf der Startseite. Über „Bestellung erzeugen“ den jeweiligen Termin übernehmen und nächsten Termin fortschreiben. Keine automatische Hintergrundverarbeitung oder Push-Nachrichten.
+- Belegfotos: Kasse → Erfassen / Bearbeiten → Beleg fotografieren / auswählen. iOS entscheidet, welche Kamera-/Fotoauswahl angeboten wird. Bild wird auf bis zu 1400 Pixel verkleinert und als JPEG lokal gespeichert. Große Fotosammlungen können die Browser-Speichergrenze erreichen.
+- Dokumente: Betriebsdaten unter ☰ → Einstellungen & Daten ausfüllen. Für Rechnungen zusätzlich Kundenadresse hinterlegen. In einer Bestellung „Rechnung“ oder „Lieferschein“ wählen. Die App erstellt eine nummerierte A4-PDF und bietet Speichern/Teilen an. Ein gespeicherter Beleg ist eine Momentaufnahme. Beträge werden aus Menge × Einzelpreis berechnet; Steuerhinweis selbst festlegen. Kein automatischer Umsatzsteuerausweis, keine E-Rechnung, keine automatische Belegkorrektur. Vor geschäftlicher Verwendung prüfen lassen.
+- Auswertungen: Monats- oder Jahresauswahl, Einnahmen/Ausgaben, Saldo, Verkaufswert, Eieranzahl, gewichtete Legeleistung, Jahresdiagramm und Stallvergleich.
+- Dark Mode: ☰ → Einstellungen & Daten → Darstellung. Hell, Dunkel, System.
+- Datensicherung: JSON enthält auch Fotos und Dokumentdaten. V1-Sicherung kann in V2 eingespielt werden. Der Import ersetzt die vorhandenen Daten. CSV für Kassenbuch. Keine Cloud oder automatische Synchronisation.
 
-Falls Git nach deiner Identität fragt, zuerst `git config user.name "Dein Name"` und `git config user.email "Deine Git-E-Mail"` setzen. Beim Push über GitHub anmelden. Alternativ GitHub Desktop verwenden. Der versteckte Ordner `.github` muss unbedingt mit hochgeladen werden.
+## Technik und Testumfang
 
-4. Im GitHub-Repository auf **Actions > MainEi iPhone IPA > Run workflow** gehen. Branch `main` auswählen. GitHub stellt einen macOS-Runner bereit, der das Xcode-Projekt erstellt und die unsigned IPA baut. Bei privaten Repositorys können nach Verbrauch des enthaltenen Actions-Kontingents Kosten anfallen.
-5. Nach erfolgreichem Build den Workflow öffnen, unten bei **Artifacts** `MainEi-IPA` herunterladen. Das heruntergeladene ZIP entpacken: darin liegt `MainEi.ipa`.
-
-## Installation mit Sideloadly
-
-1. iPhone per USB verbinden, entsperren und dem Computer vertrauen.
-2. Sideloadly starten, `MainEi.ipa` hineinziehen, iPhone wählen und mit deiner Apple-ID signieren/installieren. Keine Apple-ID-Zugangsdaten ins GitHub-Repository schreiben.
-3. Falls erforderlich: Einstellungen > Datenschutz & Sicherheit > Entwicklermodus aktivieren und Neustart bestätigen (iOS 16+). Je nach Gerät/Signatur muss unter Einstellungen > Allgemein > VPN & Geräteverwaltung dem Entwicklerprofil vertraut werden.
-4. MainEi auf dem Home-Bildschirm öffnen.
-
-Bei einem kostenlosen Apple-Entwicklerkonto ist die Signatur normalerweise sieben Tage gültig. Sideloadly kann die App erneut signieren bzw. automatisch aktualisieren, sofern korrekt eingerichtet. Bei Updates dieselbe Apple-ID und Bundle-ID verwenden. App nicht löschen, bevor eine aktuelle Datensicherung existiert.
-
-## Bedienung und Datensicherung
-
-- Ställe anlegen, Tiere zuordnen und Bestände verwalten.
-- Einnahmen/Ausgaben erfassen, Kassenbuch filtern und als CSV exportieren.
-- Kunden erfassen und Kontaktdaten/Notizen verwalten.
-- Unter Daten > Sicherung herunterladen die JSON-Sicherung über das Teilen-Menü z. B. in Dateien speichern. Unter Sicherung einspielen eine MainEi-JSON-Sicherung auswählen.
-- Die Daten verbleiben im iPhone-App-Speicher. Beim Löschen der App oder Wechsel der Bundle-ID können Daten verloren gehen. Backups geschützt aufbewahren. Nicht in GitHub hochladen.
-
-## Entwicklung
-
-Die Benutzeroberfläche befindet sich in `MainEi/Web/index.html`; die native Speicher-, Export- und Druckanbindung in `MainEi/App.swift`. Das Xcode-Projekt wird aus `project.yml` generiert. Auf einem Mac kann man mit installiertem XcodeGen `xcodegen generate` ausführen und `MainEi.xcodeproj` öffnen.
-
-## Teststatus
-
-Der Quellcode und Workflow wurden vorbereitet; ein tatsächlicher iOS-Build, die Installation und die Funktionen auf einem iPhone wurden noch nicht ausgeführt. Vor Einsatz mit echten Hofdaten bitte Erfassung, App-Neustart, Sicherung und Wiederherstellung mit Testdaten ausprobieren.
+- Swift UIKit/WKWebView, lokale HTML/CSS/JavaScript-Ressourcen, iOS 15+ als Projektziel. Native JSON-Speicherung in Application Support, PDF/CSV/JSON-Export per iOS-Teilen-Dialog. Browser verwendet lokalen Speicher. Datenstruktur aus V1 bleibt erhalten, neue Bereiche werden ergänzt.
+- JavaScript-Syntax und Swift-Syntax wurden geprüft. Browser-Funktionstest in Chromium mit eingebetteten App-Ressourcen und simuliertem Speicher/Export: Eier, Tierbewegung, Futter, Gesundheit, Kasse, Bestellung, Zahlung, Abo, Fotoauswahl, Bericht, Designwechsel, V1-Migration, PDF-Erzeugung. Test-PDF mit PDF-Parser gelesen. Kein echter iOS-Build, keine Geräte- oder Sideloadly-Prüfung in dieser Umgebung.
+- Kassenbuch ist eine interne Hofverwaltung, keine nachgewiesen revisionssichere Buchführung. Dokumente und steuerliche Angaben sind nicht rechtlich geprüft. Keine echten Hof- oder Kundendaten im ZIP. Repository nach Möglichkeit privat halten; echte Datensicherungen nicht in Git einchecken.
