@@ -22,6 +22,7 @@ final class MainViewController: UIViewController, WKUIDelegate, WKScriptMessageH
         view.backgroundColor = UIColor(red: 0.965, green: 0.961, blue: 0.937, alpha: 1)
         let controller = WKUserContentController()
         controller.addScriptMessageHandler(self, contentWorld: .page, name: "maineiSave")
+        controller.addScriptMessageHandler(self, contentWorld: .page, name: "maineiCloud")
         controller.add(self, name: "maineiExport")
         controller.add(self, name: "maineiPrint")
         controller.add(self, name: "maineiTheme")
@@ -58,6 +59,7 @@ final class MainViewController: UIViewController, WKUIDelegate, WKScriptMessageH
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        if message.name == "maineiCloud" { cloudRequest(message, replyHandler: replyHandler); return }
         guard message.name == "maineiSave", message.frameInfo.isMainFrame, let raw = message.body as? String, let data = raw.data(using: .utf8) else { replyHandler(nil, "Ungültige Daten"); return }
         do {
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], ["stalls", "animals", "cash", "customers"].allSatisfy({ object[$0] is [Any] }) else { replyHandler(nil, "Ungültige Hofdaten"); return }
@@ -104,6 +106,33 @@ final class MainViewController: UIViewController, WKUIDelegate, WKScriptMessageH
             sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: folder) }
             present(sheet, animated: true)
         } catch { showError("Export fehlgeschlagen: \(error.localizedDescription)") }
+    }
+
+    // Native HTTPS transport avoids file-origin restrictions in WKWebView.
+    private func cloudRequest(_ message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        let paths = ["login": "/auth/v1/token?grant_type=password", "refresh": "/auth/v1/token?grant_type=refresh_token", "read": "/rest/v1/rpc/mainei_read", "write": "/rest/v1/rpc/mainei_write"]
+        guard message.frameInfo.isMainFrame,
+              let fields = message.body as? [String: String], let base = fields["url"],
+              base.range(of: #"^https://[a-z0-9]+\.supabase\.co$"#, options: .regularExpression) != nil,
+              let key = fields["key"], key.range(of: #"^sb_publishable_[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil,
+              let action = fields["action"], let path = paths[action], let url = URL(string: base + path),
+              let body = fields["body"], let data = body.data(using: .utf8), data.count <= 8_000_000 else {
+            replyHandler(nil, "Ungültige Cloud-Anfrage"); return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.httpBody = data
+        req.setValue(key, forHTTPHeaderField: "apikey")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = fields["token"], !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            DispatchQueue.main.async {
+                guard error == nil, let http = response as? HTTPURLResponse, let data = data, let text = String(data: data, encoding: .utf8) else {
+                    replyHandler(nil, "Keine Verbindung – lokale Daten bleiben erhalten"); return
+                }
+                replyHandler(["status": http.statusCode, "text": text], nil)
+            }
+        }.resume()
     }
 
     private func showError(_ message: String) {
