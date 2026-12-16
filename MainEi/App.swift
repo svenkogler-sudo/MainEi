@@ -1,0 +1,112 @@
+import UIKit
+import WebKit
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = MainViewController()
+        window.makeKeyAndVisible()
+        self.window = window
+        return true
+    }
+}
+
+final class MainViewController: UIViewController, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    private var webView: WKWebView!
+    private let storeURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MainEi/Hofdaten.json")
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 0.965, green: 0.961, blue: 0.937, alpha: 1)
+        let controller = WKUserContentController()
+        controller.addScriptMessageHandler(self, contentWorld: .page, name: "maineiSave")
+        controller.add(self, name: "maineiExport")
+        controller.add(self, name: "maineiPrint")
+        var saved = ""
+        var readError = false
+        if FileManager.default.fileExists(atPath: storeURL.path) {
+            do { saved = try String(contentsOf: storeURL, encoding: .utf8) }
+            catch { readError = true }
+        }
+        let encoded = (try? JSONEncoder().encode(saved)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        controller.addUserScript(WKUserScript(source: "window.__mainEiSaved = \(encoded);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController = controller
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.uiDelegate = self
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.isOpaque = false
+        webView.backgroundColor = view.backgroundColor
+        view.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
+        ])
+        if readError {
+            DispatchQueue.main.async { self.showError("Die gespeicherten Hofdaten konnten nicht gelesen werden. Bitte starte die App erneut, bevor du Einträge änderst.") }
+            return
+        }
+        guard let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Web") else {
+            DispatchQueue.main.async { self.showError("Die App-Oberfläche fehlt im Installationspaket.") }; return
+        }
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.name == "maineiSave", message.frameInfo.isMainFrame, let raw = message.body as? String, let data = raw.data(using: .utf8) else { replyHandler(nil, "Ungültige Daten"); return }
+        do {
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], ["stalls", "animals", "cash", "customers"].allSatisfy({ object[$0] is [Any] }) else { replyHandler(nil, "Ungültige Hofdaten"); return }
+            try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: storeURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            replyHandler(true, nil)
+        } catch { replyHandler(nil, "Speichern fehlgeschlagen: \(error.localizedDescription)") }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame else { return }
+        if message.name == "maineiPrint" {
+            let printController = UIPrintInteractionController.shared
+            let info = UIPrintInfo(dictionary: nil)
+            info.jobName = "MainEi Kassenbuch"
+            info.outputType = .general
+            printController.printInfo = info
+            printController.printFormatter = webView.viewPrintFormatter()
+            printController.present(animated: true, completionHandler: nil)
+            return
+        }
+        guard message.name == "maineiExport", let fields = message.body as? [String: Any], let name = fields["name"] as? String, let content = fields["content"] as? String,
+              name == (name as NSString).lastPathComponent, name.hasPrefix("MainEi_"), name.hasSuffix(".json") || name.hasSuffix(".csv") else { return }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let file = folder.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try content.write(to: file, atomically: true, encoding: .utf8)
+            let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = view
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: folder) }
+            present(sheet, animated: true)
+        } catch { showError("Export fehlgeschlagen: \(error.localizedDescription)") }
+    }
+
+    private func showError(_ message: String) {
+        let alert = UIAlertController(title: "MainEi", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = UIAlertController(title: "MainEi", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        present(alert, animated: true)
+    }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: "MainEi", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Abbrechen", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        present(alert, animated: true)
+    }
+}
