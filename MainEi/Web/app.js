@@ -145,16 +145,24 @@ function dailyEggDemand(orders){
     if(!['Offen','Geliefert'].includes(order.status))continue;
     const day=order.delivery||order.date;
     if(!day)continue;
-    if(!days.has(day))days.set(day,{day,planned:0,delivered:0,open:0});
+    if(!days.has(day))days.set(day,{day,planned:0,delivered:0,open:0,customers:new Map()});
     const row=days.get(day),qty=n(order.qty);
     row.planned+=qty;
     if(order.status==='Geliefert')row.delivered+=qty;else row.open+=qty;
+    const customer=order.customer||'';
+    if(!row.customers.has(customer))row.customers.set(customer,{customer,planned:0,delivered:0,open:0});
+    const person=row.customers.get(customer);
+    person.planned+=qty;
+    if(order.status==='Geliefert')person.delivered+=qty;else person.open+=qty;
   }
   return [...days.values()].sort((a,b)=>a.day.localeCompare(b.day));
 }
 function eggDemandPanel(orders,now=today()){
   const days=dailyEggDemand(orders),open=days.reduce((sum,d)=>sum+d.open,0),todayOpen=days.find(d=>d.day===now)?.open||0,overdue=days.filter(d=>d.day<now).reduce((sum,d)=>sum+d.open,0);
-  const line=d=>`<div class="record"><div class="recordhead"><div><b>${esc(date(d.day))}</b> ${d.day===now?'<span class="pill">Heute</span>':d.day<now&&d.open?'<span class="pill negative">Überfällig</span>':''}<br><small>${fmt(d.planned)} bestellt · ${fmt(d.delivered)} geliefert</small></div><strong class="amount">${fmt(d.open)} Eier</strong></div><small>${d.open?'Noch benötigt':'Alles geliefert'}</small></div>`;
+  const customerName=c=>c.customer?(find('customers',c.customer)?.name||'Unbekannter Kunde'):'Barverkauf';
+  const customerRows=d=>[...d.customers.values()].sort((a,b)=>customerName(a).localeCompare(customerName(b),'de')).map(c=>
+    `<div style="padding:12px 0;border-top:1px solid currentColor;border-color:rgba(128,128,128,.25)"><div class="recordhead"><div><b>${esc(customerName(c))}</b><br><small>${fmt(c.open)} offen · ${fmt(c.delivered)} geliefert</small></div><strong class="amount">${fmt(c.planned)} ${c.planned===1?'Ei':'Eier'}</strong></div></div>`).join('');
+  const line=d=>`<details class="record"><summary style="cursor:pointer;list-style:none"><div class="recordhead"><div><b>${esc(date(d.day))}</b> ${d.day===now?'<span class="pill">Heute</span>':d.day<now&&d.open?'<span class="pill negative">Überfällig</span>':''}<br><small>${fmt(d.planned)} bestellt · ${fmt(d.delivered)} geliefert</small></div><strong class="amount">${fmt(d.open)} Eier</strong></div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><small>${d.open?'Noch benötigt':'Alles geliefert'}</small><small>Kundenübersicht <span aria-hidden="true">▾</span></small></div></summary><div style="margin-top:12px" aria-label="Kunden und Eiermengen am ${esc(date(d.day))}">${customerRows(d)}</div></details>`;
   const current=days.filter(d=>d.day>=now||d.open>0),past=days.filter(d=>d.day<now&&d.open===0);
   return `<section class="panel" aria-label="Täglicher Eierbedarf"><h2>Eierbedarf nach Liefertag</h2><p class="muted">Noch benötigte Eier für alle offenen Lieferungen – unabhängig vom Zahlungsstatus.</p>${cards(metric('animals',fmt(todayOpen),'Heute noch benötigt'),metric('animals',fmt(open),'Insgesamt noch offen'))}${overdue?`<div class="notice warn">${fmt(overdue)} Eier aus vergangenen Liefertagen sind noch offen.</div>`:''}${current.map(line).join('')||'<p class="muted">Keine offenen oder bevorstehenden Liefertage.</p>'}${past.length?`<details><summary>Vergangene, erledigte Liefertage (${fmt(past.length)})</summary>${past.slice().reverse().map(line).join('')}</details>`:''}<p class="muted"><small>Ohne Liefertermin zählt das Bestelldatum. Stornierungen zählen nicht. Eier-Abos werden berücksichtigt, sobald daraus eine Bestellung erzeugt wurde.</small></p></section>`;
 }
