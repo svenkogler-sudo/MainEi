@@ -86,15 +86,27 @@ function tomorrowPlan(now=today(),state=db){
   const d=new Date(now+'T12:00:00');
   d.setDate(d.getDate()+1);
   const day=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
-  const rows=[];
+  // Bereits erstellte Abo-Bestellungen haben Vorrang vor der Termin-Vorschau.
+  // Das tatsächliche Lieferdatum kann vom ursprünglichen Abo-Termin abweichen.
+  const rows=new Map(),covered=new Set();
+  const subsById=new Map(state.subs.map(s=>[s.id,s]));
+  const customerKey=(customer,subId)=>customer?'customer:'+customer:'sub:'+subId;
+  for(const o of state.orders){
+    if(!o.subId)continue;
+    const sub=subsById.get(o.subId),customer=o.customer||sub?.customer;
+    const key=customerKey(customer,o.subId);
+    const delivery=o.delivery||o.subDue;
+    if(delivery===day||o.subDue===day)covered.add(key);
+    if(o.status!=='Offen'||delivery!==day)continue;
+    const row=rows.get(key)||{customer,qty:0,info:'Bestellung offen'};
+    row.qty+=n(o.qty);
+    rows.set(key,row);
+  }
   for(const sub of state.subs){
     if(sub.active!=='Aktiv')continue;
-    const orders=state.orders.filter(o=>o.subId===sub.id);
-    for(const o of orders){
-      if(o.status==='Offen'&&(o.delivery||o.subDue)===day)
-        rows.push({customer:o.customer||sub.customer,qty:o.qty,info:'Bestellung offen'});
-    }
-    if(orders.some(o=>(o.subDue||o.delivery)===day))continue;
+    const key=customerKey(sub.customer,sub.id);
+    // Pro Kunde gibt es laut Abo-Verwaltung nur ein Abo.
+    if(covered.has(key)||rows.has(key))continue;
     if(!validSubDay(sub.next)||!['Wöchentlich','Alle 2 Wochen','Monatlich'].includes(sub.interval))continue;
     let next=sub.next;
     while(next<day){
@@ -102,9 +114,10 @@ function tomorrowPlan(now=today(),state=db){
       if(!validSubDay(after)||after<=next)break;
       next=after;
     }
-    if(next===day)rows.push({customer:sub.customer,qty:sub.qty,info:'Noch keine Bestellung'});
+    if(next===day)rows.set(key,{customer:sub.customer,qty:sub.qty,info:'Noch keine Bestellung'});
   }
-  return {day,rows,qty:eggSum(rows)};
+  const list=[...rows.values()];
+  return {day,rows:list,qty:eggSum(list)};
 }
 function tomorrowSummary({rows,qty}){
   return rows.length?fmt(rows.length)+(rows.length===1?' Abo':' Abos')+' · '+fmt(qty)+(qty===1?' Ei':' Eier')+' vorbereiten':'Morgen keine Abos fällig';
