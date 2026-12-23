@@ -177,7 +177,7 @@ function eggDemandPanel(orders,now=today()){
   const customerRows=d=>[...d.customers.values()].sort((a,b)=>customerName(a).localeCompare(customerName(b),'de')).map(c=>
     `<div style="padding:12px 0;border-top:1px solid currentColor;border-color:rgba(128,128,128,.25)"><div class="recordhead"><div><b>${esc(customerName(c))}</b><br><small>${fmt(c.open)} offen · ${fmt(c.delivered)} geliefert</small></div><strong class="amount">${fmt(c.planned)} ${c.planned===1?'Ei':'Eier'}</strong></div></div>`).join('');
   const line=d=>`<details class="record"><summary style="cursor:pointer;list-style:none"><div class="recordhead"><div><b>${esc(date(d.day))}</b> ${d.day===now?'<span class="pill">Heute</span>':d.day<now&&d.open?'<span class="pill negative">Überfällig</span>':''}<br><small>${fmt(d.planned)} bestellt · ${fmt(d.delivered)} geliefert</small></div><strong class="amount">${fmt(d.open)} Eier</strong></div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><small>${d.open?'Noch benötigt':'Alles geliefert'}</small><small>Kundenübersicht <span aria-hidden="true">▾</span></small></div></summary><div style="margin-top:12px" aria-label="Kunden und Eiermengen am ${esc(date(d.day))}">${customerRows(d)}</div></details>`;
-  const current=days.filter(d=>d.day>=now||d.open>0).reverse(),past=days.filter(d=>d.day<now&&d.open===0);
+  const current=days.filter(d=>d.day>=now||d.open>0),past=days.filter(d=>d.day<now&&d.open===0);
   return `<section class="panel" aria-label="Täglicher Eierbedarf"><h2>Eierbedarf nach Liefertag</h2><p class="muted">Noch benötigte Eier für alle offenen Lieferungen – unabhängig vom Zahlungsstatus.</p>${cards(metric('animals',fmt(todayOpen),'Heute noch benötigt'),metric('animals',fmt(open),'Insgesamt noch offen'))}${overdue?`<div class="notice warn">${fmt(overdue)} Eier aus vergangenen Liefertagen sind noch offen.</div>`:''}${current.map(line).join('')||'<p class="muted">Keine offenen oder bevorstehenden Liefertage.</p>'}${past.length?`<details><summary>Vergangene, erledigte Liefertage (${fmt(past.length)})</summary>${past.slice().reverse().map(line).join('')}</details>`:''}<p class="muted"><small>Ohne Liefertermin zählt das Bestelldatum. Stornierungen zählen nicht. Eier-Abos werden berücksichtigt, sobald daraus eine Bestellung erzeugt wurde.</small></p></section>`;
 }
 function orderCompleted(o){return o.status==='Geliefert'&&!!o.cashId}
@@ -195,6 +195,12 @@ function normalizedOrderDate(value){
 }
 const orderDay=o=>normalizedOrderDate(o.delivery)||normalizedOrderDate(o.date);
 function newestDeliveryFirst(a,b){return orderDay(b).localeCompare(orderDay(a))||normalizedOrderDate(b.date).localeCompare(normalizedOrderDate(a.date))||n(b.created)-n(a.created)||String(a.id||'').localeCompare(String(b.id||''))}
+function nextDeliveryFirst(a,b){
+  const first=orderDay(a),second=orderDay(b);
+  if(!first&&second)return 1;
+  if(first&&!second)return -1;
+  return first.localeCompare(second)||newestDeliveryFirst(a,b);
+}
 function orderActions(x,b){
   const erase=`<button class="danger" data-del="orders" data-id="${esc(x.id)}">Fehleingabe löschen</button>`;
   if(orderArchived(x))return act('invoice',x,'Rechnung')+act('delivery',x,'Lieferschein')+erase;
@@ -208,7 +214,7 @@ function unpaidCustomerGroups(rows){
     const group=groups.get(key);
     group.orders.push(o);group.cents+=orderTotal(o);
   }
-  return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'de')).map(g=>({...g,orders:g.orders.sort(newestDeliveryFirst)}));
+  return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'de')).map(g=>({...g,orders:g.orders.sort(nextDeliveryFirst)}));
 }
 function unpaidCustomerList(rows,expanded=false,scope='delivered'){
   if(!rows.length)return '<div class="panel empty">'+(scope==='all'?'Keine offenen Zahlungen.':'Keine gelieferten, unbezahlten Aufträge.')+'</div>';
@@ -228,7 +234,7 @@ function orderOverviewPanel(){
   return orderTabs()+(orderTab==='unpaid'?
     cards(metric('customers',fmt(unpaidCustomerGroups(unpaid).length),'Kunden mit offenen Zahlungen'),metric('cash',euro(unpaid.reduce((s,o)=>s+orderTotal(o),0)),'Geliefert · noch unbezahlt'))+'<p class="muted">Nach Kunden sortiert. Kunden antippen, um Aufträge zu sehen und Zahlungen zu buchen.</p>':
     orderTab==='archive'?'<p class="muted">Gelieferte und bezahlte Aufträge werden automatisch hier angezeigt. Sortiert nach Lieferdatum (neueste zuerst).</p>':
-    '<p class="muted">Sortiert nach Lieferdatum (neueste zuerst). Ohne Liefertermin zählt das Bestelldatum.</p>'+
+    '<p class="muted">Nach Lieferdatum: frühester Termin zuerst. Ohne Liefertermin zählt das Bestelldatum.</p>'+
     `<button type="button" data-action="ordersUnpaid" style="width:100%;margin-bottom:12px;text-align:left;white-space:normal">${fmt(unpaid.length)} geliefert · unbezahlt: ${euro(unpaid.reduce((s,o)=>s+orderTotal(o),0))} ›</button>`+
     cards(metric('doc',fmt(other.length),'Weitere unbezahlte Aufträge'),metric('cash',euro(other.reduce((s,o)=>s+orderTotal(o),0)),'Weitere offene Zahlungen'))+
     `<details class="panel"><summary style="cursor:pointer"><b>Eierbedarf nach Liefertag</b></summary><div style="margin-top:12px">${eggDemandPanel(db.orders)}</div></details>`
@@ -242,7 +248,7 @@ function records(k){
   let a=db[k].filter(x=>(k!=='orders'||orderTabFor(x)===orderTab)&&(JSON.stringify({...x,photo:undefined})+(k==='orders'?' '+orderCustomerLabel(x)+' '+date(orderDay(x)):'')).toLowerCase().includes(search.toLowerCase()));
   if(k==='orders'){
     if(orderTab==='unpaid')return unpaidCustomerList(a,!!search);
-    a.sort(newestDeliveryFirst);
+    a.sort(orderTab==='archive'?newestDeliveryFirst:nextDeliveryFirst);
   }else a.sort((a,b)=>(b.date||b.next||'').localeCompare(a.date||a.next||'')||n(b.created)-n(a.created));
   return a.length?a.map(x=>rowFor(k,x)).join(''):empty();
 }
@@ -385,7 +391,7 @@ function applyOrderPayment(state,id,method){
 }
 function batchPaymentRows(state,customer,scope){
   if(!customer||!['all','delivered'].includes(scope))return [];
-  return state.orders.filter(o=>o.customer===customer&&due(o)&&(scope==='all'||orderUnpaidDelivered(o))).sort(newestDeliveryFirst);
+  return state.orders.filter(o=>o.customer===customer&&due(o)&&(scope==='all'||orderUnpaidDelivered(o))).sort(nextDeliveryFirst);
 }
 function openBatchPaymentEditor(customer,scope){
   if(blocked||busy)return;
