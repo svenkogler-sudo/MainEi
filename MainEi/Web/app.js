@@ -79,10 +79,9 @@ function cashActions(){
 function dueSubMenu(){return '<div class="actions">'+overviewBack()+'</div>'+dueSubsPanel()}
 function weekSubMenu(){return '<div class="actions">'+overviewBack()+'</div>'+weekSubsPanel()}
 function openPayments(){
-  const rows=db.orders.filter(due),delivered=rows.filter(orderUnpaidDelivered),other=rows.filter(o=>!orderUnpaidDelivered(o)).sort(newestDeliveryFirst);
-  return heading('openPayments',fmt(rows.length)+' offen · '+euro(rows.reduce((sum,o)=>sum+orderTotal(o),0)),overviewBack())+
-    '<div class="heading"><h2>Geliefert · unbezahlt</h2></div>'+unpaidCustomerList(delivered)+
-    (other.length?'<div class="heading"><h2>Weitere offene Zahlungen</h2></div>'+other.map(o=>rowFor('orders',o)).join(''):'');
+  const rows=db.orders.filter(due),groups=unpaidCustomerGroups(rows);
+  return heading('openPayments',fmt(groups.length)+' Kundengruppen · '+fmt(rows.length)+' offene Aufträge · '+euro(rows.reduce((sum,o)=>sum+orderTotal(o),0)),overviewBack())+
+    '<p class="muted">Alle offenen Zahlungen pro Kunde zusammengefasst. Antippen für die einzelnen Lieferungen.</p>'+unpaidCustomerList(rows,false,'all');
 }
 function tomorrowPlan(now=today(),state=db){
   const d=new Date(now+'T12:00:00');
@@ -158,7 +157,7 @@ function dailyEggDemand(orders){
   const days=new Map();
   for(const order of orders){
     if(!['Offen','Geliefert'].includes(order.status))continue;
-    const day=order.delivery||order.date;
+    const day=orderDay(order);
     if(!day)continue;
     if(!days.has(day))days.set(day,{day,planned:0,delivered:0,open:0,customers:new Map()});
     const row=days.get(day),qty=n(order.qty);
@@ -187,8 +186,15 @@ function orderCompleted(o){return o.status==='Geliefert'&&!!o.cashId}
 function orderArchived(o){return orderCompleted(o)}
 function orderUnpaidDelivered(o){return o.status==='Geliefert'&&due(o)}
 function orderTabFor(o){return orderArchived(o)?'archive':orderUnpaidDelivered(o)?'unpaid':'active'}
-const orderDay=o=>o.delivery||o.date||'';
-function newestDeliveryFirst(a,b){return orderDay(b).localeCompare(orderDay(a))||(b.date||'').localeCompare(a.date||'')||n(b.created)-n(a.created)}
+function normalizedOrderDate(value){
+  const v=String(value||'').trim();
+  let day='';
+  if(/^\d{4}-\d{2}-\d{2}(?:$|T)/.test(v))day=v.slice(0,10);
+  else{const match=/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(v);if(match)day=match[3]+'-'+match[2].padStart(2,'0')+'-'+match[1].padStart(2,'0')}
+  return validSubDay(day)?day:'';
+}
+const orderDay=o=>normalizedOrderDate(o.delivery)||normalizedOrderDate(o.date);
+function newestDeliveryFirst(a,b){return orderDay(b).localeCompare(orderDay(a))||normalizedOrderDate(b.date).localeCompare(normalizedOrderDate(a.date))||n(b.created)-n(a.created)||String(a.id||'').localeCompare(String(b.id||''))}
 function orderActions(x,b){
   const erase=`<button class="danger" data-del="orders" data-id="${esc(x.id)}">Fehleingabe löschen</button>`;
   if(orderArchived(x))return act('invoice',x,'Rechnung')+act('delivery',x,'Lieferschein')+erase;
@@ -198,15 +204,20 @@ function unpaidCustomerGroups(rows){
   const groups=new Map();
   for(const o of rows){
     const key=o.customer||'';
-    if(!groups.has(key))groups.set(key,{name:orderCustomerLabel(o),orders:[],cents:0});
+    if(!groups.has(key))groups.set(key,{customer:key,name:orderCustomerLabel(o),orders:[],cents:0});
     const group=groups.get(key);
     group.orders.push(o);group.cents+=orderTotal(o);
   }
   return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'de')).map(g=>({...g,orders:g.orders.sort(newestDeliveryFirst)}));
 }
-function unpaidCustomerList(rows,expanded=false){
-  if(!rows.length)return '<div class="panel empty">Keine gelieferten, unbezahlten Aufträge.</div>';
-  return unpaidCustomerGroups(rows).map(g=>`<details class="panel"${expanded?' open':''}><summary style="cursor:pointer;list-style:none"><div class="recordhead"><div><b style="overflow-wrap:anywhere">${esc(g.name)}</b><br><small>${fmt(g.orders.length)} ${g.orders.length===1?'Auftrag':'Aufträge'} · Zahlung offen</small></div><strong class="amount">${euro(g.cents)} ▾</strong></div></summary><div style="margin-top:12px">${g.orders.map(o=>rowFor('orders',o)).join('')}</div></details>`).join('');
+function unpaidCustomerList(rows,expanded=false,scope='delivered'){
+  if(!rows.length)return '<div class="panel empty">'+(scope==='all'?'Keine offenen Zahlungen.':'Keine gelieferten, unbezahlten Aufträge.')+'</div>';
+  return unpaidCustomerGroups(rows).map(g=>{
+    const delivered=g.orders.filter(orderUnpaidDelivered),notDelivered=g.orders.length-delivered.length;
+    const split=scope==='all'?'<br><small>'+fmt(delivered.length)+' geliefert · '+fmt(notDelivered)+' noch nicht geliefert</small>':'';
+    const batch=!expanded&&g.customer&&g.orders.length>1?`<div class="actions"><button type="button" class="primary" data-action="payCustomer" data-id="${esc(g.customer)}" data-scope="${scope}">Alle ${fmt(g.orders.length)} Zahlungen buchen</button></div>`:'';
+    return `<details class="panel"${expanded?' open':''}><summary style="cursor:pointer;list-style:none"><div class="recordhead"><div><b style="overflow-wrap:anywhere">${esc(g.name)}</b><br><small>${fmt(g.orders.length)} ${g.orders.length===1?'Auftrag':'Aufträge'} · Zahlung offen</small>${split}</div><strong class="amount">${euro(g.cents)} ▾</strong></div></summary><div style="margin-top:12px">${batch}${g.orders.map(o=>rowFor('orders',o)).join('')}</div></details>`;
+  }).join('');
 }
 function orderTabs(){
   const tabs=[['active','Aktuell','ordersActive'],['unpaid','Geliefert · unbezahlt','ordersUnpaid'],['archive','Archiv','ordersArchive']];
@@ -225,7 +236,7 @@ function orderOverviewPanel(){
 }
 // Kundenname und Liefertermin sind die primären Angaben der Bestellkarte.
 function orderCustomerLabel(o){return o.customer?(find('customers',o.customer)?.name||'Unbekannter Kunde'):'Direktverkauf / ohne Kunde'}
-function orderDeliveryLabel(o){return o.delivery?'Liefertermin: '+date(o.delivery):'Ohne Liefertermin · Bestelldatum: '+date(o.date)}
+function orderDeliveryLabel(o){const delivery=normalizedOrderDate(o.delivery);return delivery?'Liefertermin: '+date(delivery):'Ohne Liefertermin · Bestelldatum: '+date(normalizedOrderDate(o.date))}
 function rowFor(k,x){let b=edit(k,x)+del(k,x);switch(k){case'stalls':return record(x.name,x.location||'Kein Standort',`<p>${fmt(countStall(x.id))} Tiere${x.capacity!==''&&x.capacity!=null?' / '+fmt(x.capacity)+' Plätze':''}</p>${notes(x)}`,b);case'animals':return record(x.name,`${x.species||''} · ${x.breed||''}`,`<p>${esc(name('stalls',x.stall))} · Seit ${date(x.since)}</p>${notes(x)}`,b,fmt(x.count));case'eggs':return record(name('stalls',x.stall),date(x.date),`<p>${fmt(x.hens)} Legehennen · ${eggRate([x])} Legeleistung</p>${notes(x)}`,b,fmt(x.qty)+' Eier');case'moves':return record(x.type,date(x.date)+' · '+(x.groupName||name('animals',x.group)),notes(x),b,fmt(x.qty)+' Tiere');case'health':return record(x.title,x.type+' · '+date(x.date),`<p>${esc(x.groupName||name('animals',x.group))}<br>${esc(x.dose||'')} ${x.withdrawal?'· Wartezeit bis '+date(x.withdrawal):''}</p>${notes(x)}`,b);case'feed':return record(x.product,x.type+' · '+date(x.date),`<p>${esc(name('stalls',x.stall))}</p>${notes(x)}`,b,fmt(x.kg)+' kg');case'cash':return record(x.title,date(x.date)+' · '+x.category+' · '+paymentLabel(x),`<p>${esc(x.receipt||'')}${x.customer?' · '+esc(name('customers',x.customer)):''}</p>${notes(x)}${safePhoto(x.photo)?`<img class="receipt" src="${x.photo}" alt="Belegfoto">`:''}`,(x.orderId||db.orders.some(o=>o.cashId===x.id))?act('editPayment',x,'Zahlungsart ändern'):b,(x.type==='Einnahme'?'+':'−')+euro(x.cents));case'customers':return record(x.name,[x.phone,x.email].filter(Boolean).join(' · '),`<p>${esc(x.address||'')}</p>${notes(x)}`,b);case'orders':return record(orderCustomerLabel(x),orderDeliveryLabel(x),`<p>${fmt(x.qty)} Eier × ${euro(x.unitCents)}<br><span class="pill">${esc(x.status)}</span> <span class="pill${orderUnpaidDelivered(x)?' negative':''}">${x.cashId?'Bezahlt · '+esc(paymentLabel(find('cash',x.cashId))):x.status==='Storniert'?'Storniert':'Zahlung offen'}</span>${due(x)&&preferredOrderPayment(x)?'<br>Vorgesehene Zahlungsart: '+esc(preferredOrderPayment(x)):''}</p>${notes(x)}`,orderActions(x,b),euro(orderTotal(x)));case'subs':{let day=nextSubDay(x,db.orders);return record(name('customers',x.customer),x.active+' · '+x.interval,`<p>${fmt(x.qty)} Eier × ${euro(x.unitCents)} · Nächster Termin: ${date(day)}<br>Zahlungsart: ${esc(subPayment(x)||unknownPayment)}</p>${notes(x)}`,b+(x.active==='Aktiv'?subOrderButton(x,day):''))}case'docs':return record(x.kind+' '+x.number,date(x.date)+' · '+x.customerName,`<p>${fmt(x.qty)} Eier${x.kind==='Rechnung'?' · '+euro(x.total):''}</p>${x.orderDeletedAt?'<p class="negative"><b>Fehleingabe – zugehörige Bestellung gelöscht.</b><br>Originalbeleg bleibt unverändert; nicht als gültige neue Rechnung verwenden.</p>':''}`,act('pdf',x,x.orderDeletedAt?'Original-PDF ansehen / speichern':'PDF teilen / speichern'));default:return ''}}
 function records(k){
   let a=db[k].filter(x=>(k!=='orders'||orderTabFor(x)===orderTab)&&(JSON.stringify({...x,photo:undefined})+(k==='orders'?' '+orderCustomerLabel(x)+' '+date(orderDay(x)):'')).toLowerCase().includes(search.toLowerCase()));
@@ -321,7 +332,7 @@ function movementCounts(state,old,replacement){
 }
 function applyMovement(state,old,replacement){for(const [animal,count] of movementCounts(state,old,replacement))animal.count=count;}
 function validateEdit(k,x,id){if(k==='subs')validateSubCustomer(db,x.customer,id);if(['orders','subs'].includes(k)&&(!Number.isSafeInteger(x.qty*x.unitCents)||x.qty*x.unitCents>10000000000))throw Error('Gesamtbetrag zu hoch.');if(k==='eggs'&&db.eggs.some(r=>r.id!==id&&r.stall===x.stall&&r.date===x.date))throw Error('Für diesen Stall und Tag gibt es bereits eine Erfassung. Bitte bearbeiten.');if(k==='moves')movementCounts(db,id?find('moves',id):null,x);if(k==='feed'){let all=db.feed.filter(r=>r.id!==id).concat(x);let products=[...new Set(all.map(r=>r.product.trim().toLowerCase()))];for(let p of products){let balance=all.filter(r=>r.product.trim().toLowerCase()===p).reduce((s,r)=>s+(r.type==='Zugang'?1:-1)*n(r.kg),0);if(balance<-.00001)throw Error('Der Futterbestand darf nicht negativ werden.')}}}
-$('editor').addEventListener('submit',async e=>{e.preventDefault();if(!editing||busy)return;if(['payment','editPayment'].includes(editing.k)){await savePaymentEditor();return}let {k,id}=editing,x={},old=id?find(k,id):null;try{for(let a of defs[k]){let el=$('field_'+a.key);if(a.type==='photo'){let file=el.files[0];x[a.key]=file?await photoData(file):$('editor').querySelector('[name=removePhoto]')?.checked?'':old?.photo||'';continue}let v=el.value.trim();if(a.required&&v==='')throw Error(a.label+' ist erforderlich.');if(a.type==='money'){let raw=v.replace(',','.');if(!/^\d+(\.\d{1,2})?$/.test(raw)||n(raw)>1000000||n(raw)<=0)throw Error('Positiven Eurobetrag mit maximal zwei Nachkommastellen eingeben.');v=Math.round(n(raw)*100)}if(['int','positive','decimal'].includes(a.type)&&v!==''){v=Number(v);if(!Number.isFinite(v)||v<0||(a.type!=='decimal'&&!Number.isInteger(v)))throw Error('Ungültige Menge.')}x[a.key]=v}validateEdit(k,x,id);let ok=await change(next=>{if(k==='subs')validateSubCustomer(next,x.customer,id);let r={...old,...x,id:id||uid(),created:old?.created||Date.now()};if(k==='cash'&&!paymentMethods.includes(r.paymentMethod))throw Error('Bitte eine Zahlungsart auswählen.');if(k==='subs'&&!subPaymentMethods.includes(r.paymentMethod))throw Error('Bitte Bar oder PayPal auswählen.');if(k==='cash'&&id&&(r.orderId||next.orders.some(o=>o.cashId===id)))throw Error('Verknüpfte Buchung: bitte nur die Zahlungsart ändern.');if(k==='orders'&&!id)r.number=nextOrderNumber(next);if(k==='moves'){applyMovement(next,id?next.moves.find(m=>m.id===id):null,r);r.groupName=next.animals.find(a=>a.id===r.group).name}if(k==='health')r.groupName=name('animals',x.group);if(id)next[k]=next[k].map(a=>a.id===id?r:a);else next[k].push(r)});if(ok)closeEditor()}catch(err){alert(err.message)}});$('close').onclick=closeEditor;$('cancel').onclick=closeEditor;$('modal').addEventListener('close',()=>{if(!$('modal').open)editing=null});
+$('editor').addEventListener('submit',async e=>{e.preventDefault();if(!editing||busy)return;if(['payment','editPayment','batchPayment'].includes(editing.k)){await savePaymentEditor();return}let {k,id}=editing,x={},old=id?find(k,id):null;try{for(let a of defs[k]){let el=$('field_'+a.key);if(a.type==='photo'){let file=el.files[0];x[a.key]=file?await photoData(file):$('editor').querySelector('[name=removePhoto]')?.checked?'':old?.photo||'';continue}let v=el.value.trim();if(a.required&&v==='')throw Error(a.label+' ist erforderlich.');if(a.type==='money'){let raw=v.replace(',','.');if(!/^\d+(\.\d{1,2})?$/.test(raw)||n(raw)>1000000||n(raw)<=0)throw Error('Positiven Eurobetrag mit maximal zwei Nachkommastellen eingeben.');v=Math.round(n(raw)*100)}if(['int','positive','decimal'].includes(a.type)&&v!==''){v=Number(v);if(!Number.isFinite(v)||v<0||(a.type!=='decimal'&&!Number.isInteger(v)))throw Error('Ungültige Menge.')}x[a.key]=v}validateEdit(k,x,id);let ok=await change(next=>{if(k==='subs')validateSubCustomer(next,x.customer,id);let r={...old,...x,id:id||uid(),created:old?.created||Date.now()};if(k==='cash'&&!paymentMethods.includes(r.paymentMethod))throw Error('Bitte eine Zahlungsart auswählen.');if(k==='subs'&&!subPaymentMethods.includes(r.paymentMethod))throw Error('Bitte Bar oder PayPal auswählen.');if(k==='cash'&&id&&(r.orderId||next.orders.some(o=>o.cashId===id)))throw Error('Verknüpfte Buchung: bitte nur die Zahlungsart ändern.');if(k==='orders'&&!id)r.number=nextOrderNumber(next);if(k==='moves'){applyMovement(next,id?next.moves.find(m=>m.id===id):null,r);r.groupName=next.animals.find(a=>a.id===r.group).name}if(k==='health')r.groupName=name('animals',x.group);if(id)next[k]=next[k].map(a=>a.id===id?r:a);else next[k].push(r)});if(ok)closeEditor()}catch(err){alert(err.message)}});$('close').onclick=closeEditor;$('cancel').onclick=closeEditor;$('modal').addEventListener('close',()=>{if(!$('modal').open)editing=null});
 function nextNumber(a,prefix){let y=today().slice(0,4),p=prefix+'-'+y+'-',max=a.reduce((s,x)=>x.number?.startsWith(p)?Math.max(s,n(x.number.slice(p.length))):s,0);return p+String(max+1).padStart(4,'0')}
 async function remove(k,id){if(k==='orders')return deleteOrder(id);let x=find(k,id);if(!x)return;if(k==='stalls'&&['animals','eggs','feed'].some(t=>db[t].some(r=>r.stall===id))||k==='animals'&&['moves','health'].some(t=>db[t].some(r=>r.group===id))||k==='customers'&&['orders','subs','cash'].some(t=>db[t].some(r=>r.customer===id))||k==='cash'&&x.orderId){alert('Dieser Eintrag ist mit anderen Daten verknüpft und kann nicht gelöscht werden.');return}if(k==='feed'){let remain=db.feed.filter(r=>r.id!==id&&r.product.trim().toLowerCase()===x.product.trim().toLowerCase()).reduce((s,r)=>s+(r.type==='Zugang'?1:-1)*n(r.kg),0);if(remain<-.00001){alert('Der Futterbestand würde negativ.');return}}if(k==='moves'){try{movementCounts(db,x,null)}catch(err){alert(err.message);return}}if(confirm(k==='moves'?'Tierbewegung wirklich löschen? Der Tierbestand wird entsprechend korrigiert.':'Eintrag wirklich löschen?'))await change(next=>{if(k==='moves')applyMovement(next,next.moves.find(r=>r.id===id),null);next[k]=next[k].filter(r=>r.id!==id)})}
 // Nur eindeutig verknüpfte Kassenbuchungen entfernen, niemals nach Betrag oder Name raten.
@@ -372,10 +383,33 @@ function applyOrderPayment(state,id,method){
   const c=entry({date:today(),type:'Einnahme',title:'Eierverkauf '+r.number,category:'Eierverkauf',cents,receipt:r.number,customer:r.customer,orderId:id,paymentMethod:method,notes:''});
   state.cash.push(c);r.cashId=c.id;
 }
+function batchPaymentRows(state,customer,scope){
+  if(!customer||!['all','delivered'].includes(scope))return [];
+  return state.orders.filter(o=>o.customer===customer&&due(o)&&(scope==='all'||orderUnpaidDelivered(o))).sort(newestDeliveryFirst);
+}
+function openBatchPaymentEditor(customer,scope){
+  if(blocked||busy)return;
+  const rows=batchPaymentRows(db,customer,scope);
+  if(!rows.length)return;
+  const selected=rows.map(o=>({id:o.id,cents:orderTotal(o)}));
+  editing={k:'batchPayment',customer,scope,selected};
+  const methods=[...new Set(rows.map(o=>preferredOrderPayment(o)))],method=methods.length===1?methods[0]:'';
+  $('modal-title').textContent='Zahlungen zusammen buchen';
+  $('fields').innerHTML=`<p><b>${esc(name('customers',customer))} · ${euro(selected.reduce((total,x)=>total+x.cents,0))}</b></p><p>${fmt(rows.length)} offene Aufträge</p>${rows.map(o=>`<div class="row"><small>${esc(orderDeliveryLabel(o))} · ${esc(o.number||'')}</small><b>${euro(orderTotal(o))}</b></div>`).join('')}<label for="field_paymentMethod">Zahlungsart *<select id="field_paymentMethod" required>${paymentOptions(method)}</select></label><p class="muted">Nur buchen, wenn der gesamte Betrag eingegangen ist. Jede Bestellung behält ihre eigene verknüpfte Kassenbuchung.</p>`;
+  $('modal').showModal();
+}
+function applyBatchPayment(state,selection,method){
+  const current=batchPaymentRows(state,selection.customer,selection.scope);
+  const expected=new Map(selection.selected.map(x=>[x.id,x.cents]));
+  if(!current.length||current.length!==expected.size||current.some(o=>expected.get(o.id)!==orderTotal(o)))throw Error('Offene Aufträge wurden inzwischen geändert. Bitte erneut öffnen.');
+  if(!paymentMethods.includes(method))throw Error('Bitte eine Zahlungsart auswählen.');
+  for(const o of current){if(!due(o)||state.cash.some(c=>c.orderId===o.id))throw Error('Eine Bestellung wurde bereits bezahlt. Bitte erneut öffnen.');if(!Number.isSafeInteger(orderTotal(o))||orderTotal(o)<=0)throw Error('Ungültiger Zahlungsbetrag.')}
+  for(const o of current)applyOrderPayment(state,o.id,method);
+}
 async function savePaymentEditor(){
-  const {k,id}=editing, method=$('field_paymentMethod').value;
+  const selection=editing,{k,id}=selection, method=$('field_paymentMethod').value;
   if(!paymentMethods.includes(method)){alert('Bitte eine Zahlungsart auswählen.');return;}
-  const ok=await change(next=>{if(k==='payment')applyOrderPayment(next,id,method);else{const c=next.cash.find(x=>x.id===id);if(!c)throw Error('Buchung nicht mehr vorhanden.');c.paymentMethod=method;}});
+  const ok=await change(next=>{if(k==='batchPayment')applyBatchPayment(next,selection,method);else if(k==='payment')applyOrderPayment(next,id,method);else{const c=next.cash.find(x=>x.id===id);if(!c)throw Error('Buchung nicht mehr vorhanden.');c.paymentMethod=method;}});
   if(ok)closeEditor();
 }
 function nextOrderNumber(state){return nextNumber([...state.orders,...state.docs.map(d=>({number:d.orderNumber}))],'B')}
@@ -515,4 +549,4 @@ function exportCashBook(month=cashPdfMonth){
 }
 
 function pdf(doc){exportFile('MainEi_'+doc.number+'.pdf',btoa(pdfBytes(doc)),'application/pdf',true)}function csv(){let cell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';let rows=[['Datum','Art','Beschreibung','Kategorie','Zahlungsart','Betrag EUR','Beleg','Kunde'],...db.cash.map(x=>[x.date,x.type,x.title,x.category,paymentLabel(x),(x.cents/100).toFixed(2).replace('.',','),x.receipt,name('customers',x.customer)])];exportFile('MainEi_Kassenbuch_'+today()+'.csv','\uFEFF'+rows.map(a=>a.map(cell).join(';')).join('\r\n'),'text/csv')}
-document.addEventListener('click',async e=>{let b=e.target.closest('button');if(!b)return;let d=b.dataset;if(d.view)setView(d.view);else if(d.add)openEditor(d.add);else if(d.edit)openEditor(d.edit,d.id);else if(d.del)remove(d.del,d.id);else if(d.action){let a=d.action,id=d.id;if(a==='pay')pay(id);if(a==='editPayment')openPaymentEditor('editPayment',id);if(['ordersActive','ordersUnpaid','ordersArchive'].includes(a)){orderTab=a==='ordersArchive'?'archive':a==='ordersUnpaid'?'unpaid':'active';search='';render()}if(a==='suborder')await suborder(id,d.subDay,d.onlyDue==='1');if(a==='weekSubOrder')await createWeekSubOrders(d.weekStart,id,d.subDay);if(a==='weekSubOrders')await createWeekSubOrders(d.weekStart);if(a==='deliver')change(next=>{let o=next.orders.find(x=>x.id===id);o.status='Geliefert';if(!o.delivery)o.delivery=today()});if(a==='invoice'||a==='delivery')makeDoc(id,a==='invoice'?'Rechnung':'Lieferschein');if(a==='pdf'){let x=find('docs',id);if(x)pdf(x)}if(a==='csv')csv();if(a==='cashPdf')exportCashBook($('cashPdfMonth')?.value||cashPdfMonth);if(a==='backup'){if(blocked){alert('Keine lesbaren Daten zum Exportieren.');return}exportFile('MainEi_Sicherung_'+today()+'.json',JSON.stringify({version:2,data:db},null,2),'application/json')}if(a==='import')$('importFile').click()}});$('more').onclick=()=>setView('more');$('main').addEventListener('input',e=>{if(e.target.id==='search'){search=e.target.value;$('results').innerHTML=records(view)}});$('main').addEventListener('change',e=>{if(e.target.id==='cashPdfMonth'){if(validCashMonth(e.target.value))cashPdfMonth=e.target.value}if(e.target.id==='mode'){yearMode=e.target.value==='year';render()}if(e.target.id==='period'){let v=e.target.value;if(yearMode&&/^\d{4}$/.test(v))period=v+'-'+period.slice(5);else if(/^\d{4}-\d{2}$/.test(v))period=v;render()}if(e.target.id==='theme'){theme=e.target.value;try{localStorage.setItem('mainei-theme',theme)}catch(e){}applyTheme()}});matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);$('importFile').addEventListener('change',async e=>{let file=e.target.files[0];if(!file)return;try{let p=JSON.parse(await file.text());if(![1,2].includes(p.version))throw Error('Unbekannte Sicherungsversion');let next=migrate(p.data);if(syncMeta){alert('Import bei verbundenem Hof gesperrt. Bitte zuerst eine separate lokale Installation für die Wiederherstellung verwenden.');return}if(busy||!confirm('Alle aktuellen Daten durch diese Sicherung ersetzen?'))return;let wasBlocked=blocked;blocked=false;try{await persist(next);render();toast('Sicherung eingespielt')}catch(err){blocked=wasBlocked;throw err}}catch(err){alert('Import fehlgeschlagen: '+err.message)}finally{e.target.value=''}});render();
+document.addEventListener('click',async e=>{let b=e.target.closest('button');if(!b)return;let d=b.dataset;if(d.view)setView(d.view);else if(d.add)openEditor(d.add);else if(d.edit)openEditor(d.edit,d.id);else if(d.del)remove(d.del,d.id);else if(d.action){let a=d.action,id=d.id;if(a==='pay')pay(id);if(a==='payCustomer')openBatchPaymentEditor(id,d.scope);if(a==='editPayment')openPaymentEditor('editPayment',id);if(['ordersActive','ordersUnpaid','ordersArchive'].includes(a)){orderTab=a==='ordersArchive'?'archive':a==='ordersUnpaid'?'unpaid':'active';search='';render()}if(a==='suborder')await suborder(id,d.subDay,d.onlyDue==='1');if(a==='weekSubOrder')await createWeekSubOrders(d.weekStart,id,d.subDay);if(a==='weekSubOrders')await createWeekSubOrders(d.weekStart);if(a==='deliver')change(next=>{let o=next.orders.find(x=>x.id===id);o.status='Geliefert';if(!o.delivery)o.delivery=today()});if(a==='invoice'||a==='delivery')makeDoc(id,a==='invoice'?'Rechnung':'Lieferschein');if(a==='pdf'){let x=find('docs',id);if(x)pdf(x)}if(a==='csv')csv();if(a==='cashPdf')exportCashBook($('cashPdfMonth')?.value||cashPdfMonth);if(a==='backup'){if(blocked){alert('Keine lesbaren Daten zum Exportieren.');return}exportFile('MainEi_Sicherung_'+today()+'.json',JSON.stringify({version:2,data:db},null,2),'application/json')}if(a==='import')$('importFile').click()}});$('more').onclick=()=>setView('more');$('main').addEventListener('input',e=>{if(e.target.id==='search'){search=e.target.value;$('results').innerHTML=records(view)}});$('main').addEventListener('change',e=>{if(e.target.id==='cashPdfMonth'){if(validCashMonth(e.target.value))cashPdfMonth=e.target.value}if(e.target.id==='mode'){yearMode=e.target.value==='year';render()}if(e.target.id==='period'){let v=e.target.value;if(yearMode&&/^\d{4}$/.test(v))period=v+'-'+period.slice(5);else if(/^\d{4}-\d{2}$/.test(v))period=v;render()}if(e.target.id==='theme'){theme=e.target.value;try{localStorage.setItem('mainei-theme',theme)}catch(e){}applyTheme()}});matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);$('importFile').addEventListener('change',async e=>{let file=e.target.files[0];if(!file)return;try{let p=JSON.parse(await file.text());if(![1,2].includes(p.version))throw Error('Unbekannte Sicherungsversion');let next=migrate(p.data);if(syncMeta){alert('Import bei verbundenem Hof gesperrt. Bitte zuerst eine separate lokale Installation für die Wiederherstellung verwenden.');return}if(busy||!confirm('Alle aktuellen Daten durch diese Sicherung ersetzen?'))return;let wasBlocked=blocked;blocked=false;try{await persist(next);render();toast('Sicherung eingespielt')}catch(err){blocked=wasBlocked;throw err}}catch(err){alert('Import fehlgeschlagen: '+err.message)}finally{e.target.value=''}});render();
